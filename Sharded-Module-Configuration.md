@@ -58,9 +58,18 @@ Secret-shaped values (database user/password, tokens) are **never literal in the
 
 This standardizes the `{env:VAR}` convention already used in harnessctl-v2's `mcpServers` declarations.
 
-### 2.4 Validation ownership
+### 2.4 Validation ownership — Zod everywhere
 
-- A module validating `loadConfig()` only **parses and validates its own shard**. The rest of the config object is structurally checked (YAML mapping, `version` present) but never semantically interpreted
+**All configuration is Zod-validated. No config value reaches runtime without passing a schema.**
+
+- Every shard — module-owned **and** shared (e.g. `mcpServers`) — must have a Zod schema; a shard without an owning schema cannot be read
+- The config root has a minimal root schema (`version` literal, known section keys) so structural drift fails fast
+- Env values are coerced and validated through the **same** shard schemas — one validation path for `env`, `file`, and `overrides` sources
+- The `${VAR}`-only credential rule (§2.3) is enforced **in the schema** (string pattern / refine), not by ad-hoc checks
+- **Published JSON Schema contracts are generated from the Zod schemas** (harnessctl-v2's `generate-contracts.ts` pattern) — the `.schema.json` artifacts are build outputs, never hand-maintained, so contracts and code cannot drift
+- Error reporting follows the harnessctl-v2 convention: Zod issues are formatted into precise dot-paths (deepest-union reduction) and carried on `ConfigError.validationPaths[]`
+
+A module validating `loadConfig()` only **parses and validates its own shard**. The rest of the config object is root-schema-checked (YAML mapping, `version` present, section keys known) but never semantically interpreted.
 - Consequence: modules can evolve independently; a config file containing only `version: 1` plus one shard is valid for a standalone deployment
 - Cross-shard aggregation (future orchestrating tools) is **pull-based**: `aggregate(['memory', 'issues'])` — nothing reads the whole file unless asked, and unknown top-level keys are rejected at aggregation time
 
@@ -72,6 +81,8 @@ This standardizes the `{env:VAR}` convention already used in harnessctl-v2's `mc
 - Shard path: `NEOTTIA_CONFIG_MEMORY_PATH` → `skills.memory`
 
 ### 3.2 Config fragment (final shape)
+
+*(The fragment below is validated by `memoryConfigSchema` — see §2.4. `skills.memory` is described by that Zod schema: the single source of truth for the shard, the env-var typing, the `${VAR}` credential rule, and the generated published JSON Schema.)*
 
 ```yaml
 # .neottia/config.yml — harnessctl-shaped object; only the memory shard shown
@@ -194,6 +205,7 @@ mcpServers:
 - Env-var surface grows linearly with config leaves (mitigated: only leaves worth overriding get env vars; file shard covers the rest)
 - Two modules sharing a concern (e.g. storage roots) must agree by convention, not by schema
 - No global config versioning per shard initially — `version: 1` covers the whole object; shard-level migrations are a module's own concern (memory carries the harnessctl `version: 1 → rewrite` behavior forward)
+- Every module takes a `zod` dependency for its shard schema (small, pure, ubiquitous in the TS ecosystem)
 
 **Future**
 
